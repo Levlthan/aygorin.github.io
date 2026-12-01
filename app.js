@@ -1,7 +1,7 @@
-// 🔹 Frases de la semana (se van acumulando día a día)
-const weeklyMessages = [
-  "La mejor del mundo preciosa, te quiero mucho. Que vaya bien la playa,
-  
+// 🔹 Las frases se editan en /message (se guardan en messages.json)
+// Frase de reserva: solo se ve si messages.json no se puede cargar
+let weeklyMessages = [
+  "La mejor del mundo preciosa, te quiero mucho. Que vaya bien la playa."
 ];
 
 // 🔹 Fecha y hora de inicio (hora local)
@@ -26,11 +26,30 @@ function formatDateES(d) {
 }
 
 /***********************
+ * CARGA DE LAS FRASES
+ ***********************/
+async function loadMessages() {
+  try {
+    // El número final evita que el navegador use una copia antigua
+    const res = await fetch(`messages.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    const data = await res.json();
+    if (!Array.isArray(data)) throw new Error("Formato incorrecto");
+
+    weeklyMessages = data;
+    renderText();
+  } catch (error) {
+    console.warn("No se pudieron cargar las frases:", error);
+  }
+}
+
+/***********************
  * FRASE DIARIA ACUMULADA
  ***********************/
 function renderText() {
   const idx = dayIndexLocal();
-  const msg = weeklyMessages.slice(0, idx + 1).join(" ");
+  const msg = weeklyMessages.slice(0, idx + 1).filter(Boolean).join(" ");
 
   const dateEl = document.getElementById("date");
   const textEl = document.getElementById("text");
@@ -81,33 +100,11 @@ function renderCounter() {
 document.addEventListener("DOMContentLoaded", () => {
   renderText();
   renderCounter();
+  loadMessages();
 
   setInterval(renderCounter, 1000); // contador en tiempo real
-  setInterval(renderText, 60000);   // refresca fecha/frase cada minuto
+  setInterval(() => {               // refresca fecha/frase cada minuto
+    renderText();
+    loadMessages();
+  }, 60000);
 });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
