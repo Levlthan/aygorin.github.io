@@ -1,8 +1,6 @@
-// 🔹 Las frases se editan en /message (se guardan en messages.json)
-// Frase de reserva: solo se ve si messages.json no se puede cargar
-let weeklyMessages = [
-  "La mejor del mundo preciosa, te quiero mucho. Que vaya bien la playa."
-];
+// 🔹 El mensaje se cambia en /message (se guarda en messages.json)
+// Se queda vacío hasta que carga
+let message = "";
 
 // 🔹 Fecha y hora de inicio (hora local)
 const since = "2025-02-16T23:35:00"; // YYYY-MM-DDTHH:MM:SS
@@ -26,36 +24,37 @@ function formatDateES(d) {
 }
 
 /***********************
- * CARGA DE LAS FRASES
+ * CARGA DEL MENSAJE
  ***********************/
-async function loadMessages() {
+async function loadMessage() {
   try {
     // El número final evita que el navegador use una copia antigua
     const res = await fetch(`messages.json?t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const data = await res.json();
-    if (!Array.isArray(data)) throw new Error("Formato incorrecto");
-
-    weeklyMessages = data;
+    // Admite también el formato anterior (una frase por día)
+    message = Array.isArray(data)
+      ? data.slice(0, dayIndexLocal() + 1).filter(Boolean).join(" ")
+      : data.message;
     renderText();
   } catch (error) {
-    console.warn("No se pudieron cargar las frases:", error);
+    console.warn("No se pudo cargar el mensaje:", error);
   }
 }
 
 /***********************
- * FRASE DIARIA ACUMULADA
+ * FECHA Y MENSAJE
  ***********************/
 function renderText() {
-  const idx = dayIndexLocal();
-  const msg = weeklyMessages.slice(0, idx + 1).filter(Boolean).join(" ");
-
   const dateEl = document.getElementById("date");
   const textEl = document.getElementById("text");
 
   if (dateEl) dateEl.textContent = formatDateES(new Date());
-  if (textEl) textEl.textContent = msg;
+  if (textEl) {
+    textEl.style.whiteSpace = "pre-line"; // respeta los saltos de línea
+    textEl.textContent = message;
+  }
 }
 
 /***********************
@@ -100,11 +99,11 @@ function renderCounter() {
 document.addEventListener("DOMContentLoaded", () => {
   renderText();
   renderCounter();
-  loadMessages();
+  loadMessage();
 
   setInterval(renderCounter, 1000); // contador en tiempo real
-  setInterval(() => {               // refresca fecha/frase cada minuto
+  setInterval(() => {               // refresca fecha/mensaje cada minuto
     renderText();
-    loadMessages();
+    loadMessage();
   }, 60000);
 });
