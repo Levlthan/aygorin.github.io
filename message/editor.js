@@ -1,19 +1,15 @@
-// La clave NUNCA va en el código: la escribes tú y se queda en tu navegador
+// La clave NUNCA va en el código: la pegas una vez y se queda en tu navegador
+const DOMAIN = "naygorin.net";
 const STORE = "editorAccess";
-const DAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
 const $ = id => document.getElementById(id);
 
-let access;
-let sha; // versión actual del archivo en GitHub
+let access = null;
+try { access = JSON.parse(localStorage.getItem(STORE)); } catch {}
 
-$("days").style.cssText = "display:flex;flex-direction:column;gap:12px";
-DAYS.forEach((day, i) => {
-  const label = document.createElement("label");
-  const area = document.createElement("textarea");
-  area.id = `day${i}`;
-  label.append(day, area);
-  $("days").append(label);
-});
+function show(id) {
+  $("setup").hidden = id !== "setup";
+  $("editor").hidden = id !== "editor";
+}
 
 function status(text) {
   $("status").textContent = text;
@@ -25,100 +21,98 @@ const encode = text =>
 const decode = b64 =>
   new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\n/g, "")), c => c.charCodeAt(0)));
 
-function github(url, options = {}) {
-  return fetch(`https://api.github.com/repos/${access.repo}${url}`, {
+async function github(token, url, options = {}) {
+  const res = await fetch(`https://api.github.com${url}`, {
     ...options,
     cache: "no-store",
     headers: {
-      Authorization: `Bearer ${access.token}`,
+      Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json"
     }
   });
+  return res;
 }
 
-function explain(code) {
-  if (code === 401) return "La clave no es válida o ha caducado.";
-  if (code === 403) return "La clave no tiene permiso (necesita Contents: Read and write).";
-  if (code === 404) return "No encuentro el repositorio, la rama o la ruta, o la clave no tiene acceso.";
-  if (code === 409) return "El archivo ha cambiado. Recarga la página y vuelve a intentarlo.";
-  return `Error de GitHub (${code}).`;
+function fail(code) {
+  const texts = {
+    401: "La clave no es válida o ha caducado.",
+    403: "La clave no tiene permiso (necesita Contents: Read and write).",
+    404: "La clave no tiene permiso para guardar en el repositorio de la web.",
+    409: "No se pudo guardar. Vuelve a intentarlo."
+  };
+  const error = new Error(texts[code] || `Error de GitHub (${code}).`);
+  error.code = code;
+  return error;
 }
 
-const fileURL = () =>
-  `/contents/${access.path.split("/").map(encodeURIComponent).join("/")}`;
+// Busca el repositorio de la web: el que tiene el dominio en su archivo CNAME
+async function findRepo(token) {
+  const res = await github(token, "/user/repos?per_page=100&sort=pushed");
+  if (!res.ok) throw fail(res.status);
 
-async function open() {
-  status("Cargando…");
-  const repo = await github("");
-  if (!repo.ok) throw new Error(explain(repo.status));
-
-  const query = access.branch ? `?ref=${encodeURIComponent(access.branch)}` : "";
-  const res = await github(fileURL() + query);
-  if (!res.ok) throw new Error(explain(res.status));
-
-  const file = await res.json();
-  const messages = JSON.parse(decode(file.content));
-  sha = file.sha;
-  DAYS.forEach((_, i) => $(`day${i}`).value = messages[i] || "");
-
-  $("login").hidden = true;
-  $("editor").hidden = false;
-  status("");
+  for (const repo of await res.json()) {
+    const file = await github(token, `/repos/${repo.full_name}/contents/CNAME`);
+    if (!file.ok) continue;
+    const domain = decode((await file.json()).content).trim().toLowerCase();
+    if (domain.replace(/^www\./, "") === DOMAIN) return repo.full_name;
+  }
+  throw new Error("Con esta clave no encuentro el repositorio de la web.");
 }
 
-async function enter() {
+$("setup").addEventListener("submit", async event => {
+  event.preventDefault();
+  const token = $("token").value.trim();
+  status("Comprobando…");
+
   try {
-    await open();
+    access = { token, repo: await findRepo(token) };
     try { localStorage.setItem(STORE, JSON.stringify(access)); } catch {}
+    show("editor");
+    status("");
   } catch (error) {
     status(error.message);
   }
-}
-
-$("login").addEventListener("submit", event => {
-  event.preventDefault();
-  access = {};
-  ["repo", "token", "branch", "path"].forEach(k => access[k] = $(k).value.trim());
-  enter();
 });
 
 $("editor").addEventListener("submit", async event => {
   event.preventDefault();
-  const button = event.submitter;
+  const message = $("message").value.trim();
+  if (!message) return;
+
+  const button = event.submitter || $("editor").querySelector("button");
   button.disabled = true;
   status("Guardando…");
 
   try {
-    const messages = DAYS.map((_, i) => $(`day${i}`).value.trim());
-    const res = await github(fileURL(), {
+    const url = `/repos/${access.repo}/contents/messages.json`;
+
+    // GitHub pide la versión actual del archivo antes de cambiarlo
+    const current = await github(access.token, url);
+    if (!current.ok && current.status !== 404) throw fail(current.status);
+    const sha = current.ok ? (await current.json()).sha : undefined;
+
+    const res = await github(access.token, url, {
       method: "PUT",
       body: JSON.stringify({
-        message: "Actualizar mensajes",
-        content: encode(JSON.stringify(messages, null, 2) + "\n"),
-        sha,
-        branch: access.branch || undefined
+        message: "Nuevo mensaje",
+        content: encode(JSON.stringify({ message }, null, 2) + "\n"),
+        sha
       })
     });
-    if (!res.ok) throw new Error(explain(res.status));
+    if (!res.ok) throw fail(res.status);
 
-    sha = (await res.json()).content.sha;
+    $("message").value = "";
     status("¡Guardado! En un par de minutos se verá en la web.");
   } catch (error) {
     status(error.message);
+    // Si la clave ya no sirve, se vuelve a pedir
+    if (error.code === 401 || error.code === 403 || error.code === 404) {
+      try { localStorage.removeItem(STORE); } catch {}
+      show("setup");
+    }
   } finally {
     button.disabled = false;
   }
 });
 
-$("logout").addEventListener("click", () => {
-  try { localStorage.removeItem(STORE); } catch {}
-  location.reload();
-});
-
-// Si ya habías entrado en este navegador, entra directamente
-try { access = JSON.parse(localStorage.getItem(STORE)); } catch {}
-if (access) {
-  ["repo", "branch", "path"].forEach(k => $(k).value = access[k]);
-  $("token").value = access.token;
-  enter();
-}
+show(access && access.token && access.repo ? "editor" : "setup");
